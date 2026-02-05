@@ -3,10 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <title>Smart Meter Scanner</title>
-
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
 
-  <!-- QuaggaJS -->
   <script src="https://unpkg.com/@ericblade/quagga2/dist/quagga.js"></script>
 
   <style>
@@ -20,22 +18,19 @@
     #scanner {
       width: 100vw;
       height: 100vh;
-      position: relative;
     }
 
     #statusBar {
       position: fixed;
       top: 0;
-      left: 0;
       width: 100%;
-      background: rgba(0, 0, 0, 0.85);
+      background: rgba(0,0,0,0.85);
       color: #00ff88;
-      font-size: 18px;
       padding: 10px;
-      z-index: 1000;
+      font-size: 16px;
+      z-index: 10;
       display: flex;
       justify-content: space-between;
-      align-items: center;
       box-sizing: border-box;
     }
 
@@ -44,137 +39,106 @@
       bottom: 20px;
       left: 50%;
       transform: translateX(-50%);
-      z-index: 1001;
-      padding: 14px 22px;
+      padding: 14px 24px;
       font-size: 16px;
       font-weight: bold;
       background: #00ff88;
       border: none;
       border-radius: 6px;
       cursor: pointer;
+      z-index: 11;
     }
   </style>
 </head>
 
 <body>
 
-  <!-- STATUS BAR -->
-  <div id="statusBar">
-    <div>
-      Scanned: <span id="count">0</span> / <span id="limit">20</span>
-    </div>
-    <div id="lastCode"></div>
-  </div>
+<div id="statusBar">
+  <div>Scanned: <span id="count">0</span> / 20</div>
+  <div id="lastCode"></div>
+</div>
 
-  <!-- CAMERA -->
-  <div id="scanner"></div>
+<div id="scanner"></div>
+<button id="startBtn">Start Scanner</button>
 
-  <!-- START BUTTON -->
-  <button id="startBtn">Start Scanner</button>
+<script>
+  const MAX_CODES = 20;
+  const METER_REGEX = /^00\d{7}$/;
+  const scannedCodes = new Set();
+  let scannerRunning = false;
+  let lastScanTime = 0;
 
-  <script>
-    // ================= CONFIG =================
-    const MAX_CODES = 20;
-    const METER_REGEX = /^00\d{7}$/;
-    const SCAN_INTERVAL = 300;
+  function updateUI(code = "") {
+    document.getElementById("count").textContent = scannedCodes.size;
+    document.getElementById("lastCode").textContent = code ? "Last: " + code : "";
+  }
 
-    document.getElementById("limit").textContent = MAX_CODES;
+  function downloadCSV() {
+    let csv = "Meter Number\n";
+    [...scannedCodes].sort().forEach(c => csv += c + "\n");
+    const blob = new Blob([csv], { type: "text/csv" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "meter_numbers.csv";
+    a.click();
+  }
 
-    // ================= STATE ==================
-    const scannedCodes = new Set();
-    let lastScanTime = 0;
-    let scannerRunning = false;
+  function startScanner() {
+    if (scannerRunning) return;
+    scannerRunning = true;
 
-    // ================= UI =====================
-    function updateUI(last = "") {
-      document.getElementById("count").textContent = scannedCodes.size;
-      document.getElementById("lastCode").textContent =
-        last ? `Last: ${last}` : "";
-    }
-
-    // ================= CSV ====================
-    function downloadCSV() {
-      const sorted = Array.from(scannedCodes).sort();
-      let csv = "Meter Number\n";
-      sorted.forEach(code => csv += code + "\n");
-
-      const blob = new Blob([csv], { type: "text/csv" });
-      const url = URL.createObjectURL(blob);
-
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = "meter_numbers.csv";
-      a.click();
-
-      URL.revokeObjectURL(url);
-    }
-
-    // ================= SCANNER =================
-    function startScanner() {
-      if (scannerRunning) return;
-      scannerRunning = true;
-
-      Quagga.init({
-        inputStream: {
-          type: "LiveStream",
-          target: document.querySelector("#scanner"),
-          constraints: {
-            facingMode: { exact: "environment" },
-            width: { ideal: 1280 },
-            height: { ideal: 720 }
-          }
-        },
-        decoder: {
-          readers: [
-            "code128_reader",
-            "ean_reader",
-            "ean_8_reader"
-          ]
-        },
-        locate: true
-      }, err => {
-        if (err) {
-          console.error("Camera init error:", err);
-          alert(err.name + ": " + err.message);
-          scannerRunning = false;
-          return;
+    Quagga.init({
+      inputStream: {
+        type: "LiveStream",
+        target: document.querySelector("#scanner"),
+        constraints: {
+          facingMode: "environment",   // ✅ FIXED
+          width: { ideal: 1280 },
+          height: { ideal: 720 }
         }
-        Quagga.start();
-      });
-
-      Quagga.onDetected(data => {
-        const now = Date.now();
-        if (now - lastScanTime < SCAN_INTERVAL) return;
-        lastScanTime = now;
-
-        const code = data.codeResult.code;
-
-        if (!METER_REGEX.test(code)) return;
-        if (scannedCodes.has(code)) return;
-
-        scannedCodes.add(code);
-        updateUI(code);
-
-        Quagga.pause();
-        setTimeout(() => Quagga.start(), 250);
-
-        if (scannedCodes.size >= MAX_CODES) {
-          Quagga.stop();
-          downloadCSV();
-        }
-      });
-    }
-
-    // ================= EVENTS =================
-    document.getElementById("startBtn").addEventListener("click", startScanner);
-
-    document.addEventListener("keydown", e => {
-      if (e.key.toLowerCase() === "s") {
-        Quagga.stop();
-        downloadCSV();
+      },
+      decoder: {
+        readers: ["code128_reader", "ean_reader", "ean_8_reader"]
+      },
+      locate: true
+    }, err => {
+      if (err) {
+        alert("Camera error: " + err.name);
+        console.error(err);
+        scannerRunning = false;
+        return;
       }
+      Quagga.start();
     });
-  </script>
+  }
+
+  Quagga.onDetected(data => {
+    const now = Date.now();
+    if (now - lastScanTime < 400) return;
+    lastScanTime = now;
+
+    const code = data.codeResult.code;
+    if (!METER_REGEX.test(code)) return;
+    if (scannedCodes.has(code)) return;
+
+    scannedCodes.add(code);
+    updateUI(code);
+
+    if (scannedCodes.size >= MAX_CODES) {
+      Quagga.stop();
+      downloadCSV();
+    }
+  });
+
+  document.getElementById("startBtn").addEventListener("click", startScanner);
+
+  document.addEventListener("keydown", e => {
+    if (e.key.toLowerCase() === "s") {
+      Quagga.stop();
+      downloadCSV();
+    }
+  });
+</script>
 
 </body>
 </html>
