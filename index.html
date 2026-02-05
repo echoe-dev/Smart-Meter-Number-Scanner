@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Smart Meter Scanner</title>
+
+  <!-- QuaggaJS -->
+  <script src="https://unpkg.com/@ericblade/quagga2/dist/quagga.js"></script>
+
+  <style>
+    body {
+      margin: 0;
+      background: black;
+      overflow: hidden;
+      font-family: monospace;
+    }
+
+    #scanner {
+      width: 100vw;
+      height: 100vh;
+      position: relative;
+    }
+
+    #statusBar {
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 100%;
+      background: rgba(0, 0, 0, 0.8);
+      color: #00ff88;
+      font-size: 18px;
+      padding: 10px;
+      z-index: 1000;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      box-sizing: border-box;
+    }
+
+    #statusBar span {
+      margin-right: 15px;
+    }
+  </style>
+</head>
+
+<body>
+
+  <div id="statusBar">
+    <div>
+      Scanned: <span id="count">0</span> / <span id="limit">20</span>
+    </div>
+    <div id="lastCode"></div>
+  </div>
+
+  <div id="scanner"></div>
+
+  <script>
+    // ================= CONFIG =================
+    const MAX_CODES = 20;                 // meters per box
+    const METER_REGEX = /^00\d{7}$/;      // EXACT meter format
+    const SCAN_INTERVAL = 300;            // ms throttle
+
+    document.getElementById("limit").textContent = MAX_CODES;
+
+    // ================= STATE ==================
+    const scannedCodes = new Set();
+    let lastScanTime = 0;
+
+    // ================= UI =====================
+    function updateUI(last = "") {
+      document.getElementById("count").textContent = scannedCodes.size;
+      document.getElementById("lastCode").textContent =
+        last ? `Last: ${last}` : "";
+    }
+
+    // ================= CSV ====================
+    function downloadCSV() {
+      const sorted = Array.from(scannedCodes).sort();
+
+      let csv = "Meter Number\n";
+      sorted.forEach(code => csv += code + "\n");
+
+      const blob = new Blob([csv], { type: "text/csv" });
+      const url = URL.createObjectURL(blob);
+
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "meter_numbers.csv";
+      a.click();
+
+      URL.revokeObjectURL(url);
+    }
+
+    // ================= SCANNER =================
+    Quagga.init({
+      inputStream: {
+        type: "LiveStream",
+        target: document.querySelector("#scanner"),
+        constraints: {
+          facingMode: "environment",
+          width: { ideal: 1280 },
+          height: { ideal: 720 }
+        }
+      },
+      decoder: {
+        readers: [
+          "code128_reader",
+          "ean_reader",
+          "ean_8_reader"
+        ]
+      },
+      locate: true
+    }, err => {
+      if (err) {
+        console.error(err);
+        alert("Camera error");
+        return;
+      }
+      Quagga.start();
+    });
+
+    Quagga.onDetected(data => {
+      const now = Date.now();
+      if (now - lastScanTime < SCAN_INTERVAL) return;
+      lastScanTime = now;
+
+      const code = data.codeResult.code;
+
+      // HARD FILTER
+      if (!METER_REGEX.test(code)) return;
+      if (scannedCodes.has(code)) return;
+
+      scannedCodes.add(code);
+      updateUI(code);
+
+      // Pause briefly to avoid multi-reads
+      Quagga.pause();
+      setTimeout(() => Quagga.start(), 250);
+
+      if (scannedCodes.size >= MAX_CODES) {
+        Quagga.stop();
+        downloadCSV();
+      }
+    });
+
+    // ================= KEYBOARD =================
+    document.addEventListener("keydown", e => {
+      if (e.key.toLowerCase() === "s") {
+        Quagga.stop();
+        downloadCSV();
+      }
+    });
+  </script>
+
+</body>
+</html>
